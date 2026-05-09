@@ -1,0 +1,217 @@
+services:
+  postgres:
+    image: postgis/postgis:15-3.4
+    container_name: netplanner-postgres
+    environment:
+      POSTGRES_DB: netplanner
+      POSTGRES_USER: netplanner
+      POSTGRES_PASSWORD: netplanner
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U netplanner -d netplanner"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    mem_limit: 2g
+    memswap_limit: 2g
+    networks:
+      - app-net
+
+  redis:
+    image: redis:7-alpine
+    container_name: netplanner-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    mem_limit: 512m
+    memswap_limit: 512m
+    networks:
+      - app-net
+
+  minio:
+    image: minio/minio:latest
+    container_name: netplanner-minio
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    command: server /data --console-address ":9001"
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    mem_limit: 1g
+    memswap_limit: 1g
+    networks:
+      - app-net
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: netplanner-backend
+    env_file:
+      - ./backend/.env.example
+    environment:
+      DATABASE_URL: postgresql+asyncpg://netplanner:netplanner@postgres:5432/netplanner
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/1
+      CELERY_RESULT_BACKEND: redis://redis:6379/2
+      MINIO_ENDPOINT: minio:9000
+      AI_ENGINE_URL: http://ai-engine:8001
+      FREE5GC_MODE: auto
+      FREE5GC_KPI_URL: http://free5gc:8000/metrics
+      UERANSIM_CONFIG_URL: http://ueransim:8081/config
+      UERANSIM_CONTROL_URL: http://ueransim:8081/control
+      FREE5GC_TIMEOUT_SECONDS: 12
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      ai-engine:
+        condition: service_started
+    command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
+    volumes:
+      - ./backend:/app
+      - ./digital-twin:/digital-twin
+    mem_limit: 4g
+    memswap_limit: 4g
+    networks:
+      - app-net
+      - 5g-core-net
+
+  celery-worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: netplanner-celery-worker
+    env_file:
+      - ./backend/.env.example
+    environment:
+      DATABASE_URL: postgresql+asyncpg://netplanner:netplanner@postgres:5432/netplanner
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/1
+      CELERY_RESULT_BACKEND: redis://redis:6379/2
+      MINIO_ENDPOINT: minio:9000
+      AI_ENGINE_URL: http://ai-engine:8001
+      FREE5GC_MODE: auto
+      FREE5GC_KPI_URL: http://free5gc:8000/metrics
+      UERANSIM_CONFIG_URL: http://ueransim:8081/config
+      UERANSIM_CONTROL_URL: http://ueransim:8081/control
+      FREE5GC_TIMEOUT_SECONDS: 12
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: celery -A celery_app.celery_app worker --loglevel=INFO
+    volumes:
+      - ./backend:/app
+      - ./digital-twin:/digital-twin
+    mem_limit: 3g
+    memswap_limit: 3g
+    networks:
+      - app-net
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_BASE_URL: http://localhost:8000
+        VITE_CESIUM_ION_TOKEN: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJqdGkiOiJhMjFkODdlMi1kNGRiLTRjOGItYTg2Mi1hOWVlMjA5NjBmYzMiLCJpZCI6NDE4MDUzLCJpYXQiOjE3NzYxNjY4MzR9.bmHwsDFFwKTqZio0GtefvMvCHtlDEeEB6Hg1N5X5gY0
+    container_name: netplanner-frontend
+    ports:
+      - "3000:80"
+    environment:
+      - VITE_API_BASE_URL=http://localhost:8000
+    depends_on:
+      - backend
+    mem_limit: 1g
+    memswap_limit: 1g
+    networks:
+      - app-net
+
+  ai-engine:
+    build: ./ai-engine
+    container_name: netplanner-ai-engine
+    ports:
+      - "8001:8001"
+    environment:
+      - PORT=8001
+      - MINIO_ENDPOINT=minio:9000
+      - MINIO_ACCESS_KEY=minioadmin
+      - MINIO_SECRET_KEY=minioadmin
+    mem_limit: 6g
+    memswap_limit: 6g
+    networks:
+      - app-net
+      - 5g-core-net
+
+  free5gc:
+    image: free5gc/free5gc:v3.4.4
+    container_name: netplanner-free5gc
+    profiles: ["free5gc"]
+    privileged: true
+    cap_add:
+      - NET_ADMIN
+      - SYS_ADMIN
+    expose:
+      - "29518"
+      - "38412"
+      - "8000"
+    volumes:
+      - ./infra/free5gc/config:/free5gc/config
+      - ./infra/free5gc/log:/free5gc/log
+    mem_limit: 4g
+    memswap_limit: 4g
+    networks:
+      - 5g-core-net
+
+  ueransim:
+    image: free5gc/ueransim:v3.2.7
+    container_name: netplanner-ueransim
+    profiles: ["free5gc"]
+    depends_on:
+      - free5gc
+    cap_add:
+      - NET_ADMIN
+    expose:
+      - "4997"
+      - "2152"
+      - "38412"
+    volumes:
+      - ./infra/ueransim/config:/ueransim/config
+      - ./infra/ueransim/log:/ueransim/log
+    mem_limit: 2g
+    memswap_limit: 2g
+    networks:
+      - 5g-core-net
+
+volumes:
+  postgres_data:
+  redis_data:
+  minio_data:
+
+networks:
+  app-net:
+    driver: bridge
+  5g-core-net:
+    driver: bridge
+    internal: true

@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>6G AI Digital Twin Dashboard</title>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+<style>
+body {
+  margin:0;
+  display:flex;
+  font-family: Arial;
+  background:#111;
+}
+
+/* LEFT: 3D VIEW */
+#scene-container {
+  width:70%;
+  height:100vh;
+}
+
+/* RIGHT: DASHBOARD */
+#dashboard {
+  width:30%;
+  background:#0b0f1a;
+  color:white;
+  display:flex;
+  flex-direction:column;
+  padding:15px;
+  box-sizing:border-box;
+}
+
+#panel {
+  background:#121a2a;
+  padding:15px;
+  border-radius:10px;
+  box-shadow:0 0 10px cyan;
+}
+
+#panel h2 { color:#00ffff; margin:0; }
+#panel h3 { color:#ffcc00; margin-top:10px; }
+
+#chart-container {
+  margin-top:20px;
+  background:#121a2a;
+  padding:10px;
+  border-radius:10px;
+}
+
+#tooltip {
+  position:absolute;
+  background:black;
+  color:white;
+  padding:6px;
+  border-radius:5px;
+  font-size:12px;
+  display:none;
+}
+</style>
+</head>
+
+<body>
+
+<div id="scene-container"></div>
+
+<div id="dashboard">
+  <div id="panel">
+    <h2>6G Network KPIs</h2>
+    <div id="stats"></div>
+
+    <h3>Legend</h3>
+    <p style="color:#00ff00;">■ Good SINR</p>
+    <p style="color:#ffff00;">■ Medium SINR</p>
+    <p style="color:#ff0000;">■ Poor SINR</p>
+    <p style="color:#00ffff;">→ Handover</p>
+  </div>
+
+  <div id="chart-container">
+    <canvas id="sinrChart"></canvas>
+  </div>
+</div>
+
+<div id="tooltip"></div>
+
+<script>
+
+// ===== SCENE =====
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x87CEEB);
+
+const camera = new THREE.PerspectiveCamera(60,1,1,1000);
+camera.position.set(150,150,150);
+
+const renderer = new THREE.WebGLRenderer({antialias:true});
+document.getElementById("scene-container").appendChild(renderer.domElement);
+
+function resize(){
+  const w = document.getElementById("scene-container").clientWidth;
+  const h = window.innerHeight;
+  renderer.setSize(w,h);
+  camera.aspect = w/h;
+  camera.updateProjectionMatrix();
+}
+resize();
+window.addEventListener("resize", resize);
+
+// ===== CONTROLS =====
+const controls = new THREE.OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+
+// ===== LIGHT =====
+scene.add(new THREE.AmbientLight(0xffffff,0.6));
+const sun = new THREE.DirectionalLight(0xffffff,1);
+sun.position.set(100,200,100);
+scene.add(sun);
+
+// ===== GROUND =====
+const ground = new THREE.Mesh(
+  new THREE.PlaneGeometry(400,400),
+  new THREE.MeshStandardMaterial({color:0x1e7f3f})
+);
+ground.rotation.x = -Math.PI/2;
+scene.add(ground);
+
+// ===== DATA =====
+const gNBs = [
+  {x:-50,z:-50,load:0.4},
+  {x:60,z:-20,load:0.2},
+  {x:0,z:60,load:0.3}
+];
+
+let users=[];
+for(let i=0;i<25;i++){
+  users.push({
+    x:Math.random()*200-100,
+    z:Math.random()*200-100,
+    sinr:Math.random()*10,
+    throughput:Math.random()*50,
+    latency:Math.random()*20,
+    connectedTo:null
+  });
+}
+
+let totalHandovers=0;
+let lastHandovers=0;
+let packetLoss=0;
+
+let meshes=[],lines=[],arrows=[];
+
+function getColor(s){
+  if(s<3) return 0xff0000;
+  if(s<7) return 0xffff00;
+  return 0x00ff00;
+}
+
+function selectBest(u){
+  let best=null,score=-Infinity;
+  gNBs.forEach(g=>{
+    let d=Math.hypot(u.x-g.x,u.z-g.z);
+    let s=(10-d*0.1)-(g.load*10);
+    if(s>score){score=s;best=g;}
+  });
+  return best;
+}
+
+// gNB towers
+gNBs.forEach(g=>{
+  const t=new THREE.Mesh(
+    new THREE.CylinderGeometry(1,2,15),
+    new THREE.MeshStandardMaterial({color:0xff4444})
+  );
+  t.position.set(g.x,7.5,g.z);
+  scene.add(t);
+});
+
+// users
+users.forEach(u=>{
+  const m=new THREE.Mesh(
+    new THREE.SphereGeometry(2,16,16),
+    new THREE.MeshStandardMaterial({color:getColor(u.sinr), emissive:getColor(u.sinr)})
+  );
+  m.position.set(u.x,2,u.z);
+  m.userData=u;
+  scene.add(m);
+  meshes.push(m);
+
+  const l=new THREE.Line(
+    new THREE.BufferGeometry(),
+    new THREE.LineBasicMaterial({color:0xffffff})
+  );
+  scene.add(l);
+  lines.push(l);
+
+  u.connectedTo=selectBest(u);
+});
+
+// handover arrow
+function createArrow(from,to){
+  const dir=new THREE.Vector3(to.x-from.x,5,to.z-from.z);
+  const arrow=new THREE.ArrowHelper(dir.clone().normalize(),
+    new THREE.Vector3(from.x,3,from.z),
+    dir.length(),0x00ffff);
+  arrow.life=1;
+  scene.add(arrow);
+  arrows.push(arrow);
+}
+
+// ===== CHART =====
+let sinrData=[],labels=[];
+const chart=new Chart(document.getElementById("sinrChart"),{
+  type:'line',
+  data:{
+    labels:labels,
+    datasets:[{
+      label:'Avg SINR',
+      data:sinrData,
+      borderColor:'#00ffff',
+      backgroundColor:'rgba(0,255,255,0.2)',
+      fill:true,
+      tension:0.4
+    }]
+  },
+  options:{
+    plugins:{legend:{labels:{color:'white'}}},
+    scales:{
+      x:{ticks:{color:'white'}},
+      y:{ticks:{color:'white'},min:0,max:10}
+    }
+  }
+});
+
+// ===== UPDATE =====
+function update(){
+
+  let lossSum=0;
+
+  users.forEach((u,i)=>{
+    u.sinr += (Math.random()-0.5)*0.4;
+    u.sinr=Math.max(0,Math.min(10,u.sinr));
+
+    let newG=selectBest(u);
+
+    if(u.connectedTo!==newG){
+      createArrow(u.connectedTo,newG);
+      totalHandovers++;
+
+      meshes[i].material.emissive.set(0xffffff);
+      setTimeout(()=>{
+        meshes[i].material.emissive.set(getColor(u.sinr));
+      },150);
+
+      u.connectedTo=newG;
+    }
+
+    let loss=(10-u.sinr)/10;
+    lossSum+=loss;
+
+    let c=getColor(u.sinr);
+    meshes[i].material.color.set(c);
+    meshes[i].material.emissive.set(c);
+
+    lines[i].geometry.setFromPoints([
+      new THREE.Vector3(u.x,2,u.z),
+      new THREE.Vector3(newG.x,8,newG.z)
+    ]);
+  });
+
+  packetLoss=(lossSum/users.length)*100;
+
+  arrows.forEach((a,i)=>{
+    a.life-=0.02;
+    if(a.life<=0){
+      scene.remove(a);
+      arrows.splice(i,1);
+    }
+  });
+}
+
+// ===== KPI =====
+function updateKPIs(){
+  let avgS=users.reduce((a,b)=>a+b.sinr,0)/users.length;
+  let avgT=users.reduce((a,b)=>a+b.throughput,0)/users.length;
+  let avgL=users.reduce((a,b)=>a+b.latency,0)/users.length;
+
+  document.getElementById("stats").innerHTML=
+    "Users: "+users.length+"<br>"+
+    "gNBs: "+gNBs.length+"<br><br>"+
+    "SINR: "+avgS.toFixed(2)+"<br>"+
+    "Throughput: "+avgT.toFixed(2)+" Mbps<br>"+
+    "Latency: "+avgL.toFixed(2)+" ms<br><br>"+
+    "Handovers: "+totalHandovers+"<br>"+
+    "Packet Loss: "+packetLoss.toFixed(2)+" %";
+
+  sinrData.push(avgS.toFixed(2));
+  labels.push(labels.length);
+  if(sinrData.length>20){sinrData.shift();labels.shift();}
+  chart.update();
+}
+
+// ===== LOOP =====
+function animate(){
+  requestAnimationFrame(animate);
+  controls.update();
+  update();
+  updateKPIs();
+  renderer.render(scene,camera);
+}
+
+animate();
+
+</script>
+</body>
+</html>

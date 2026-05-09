@@ -1,0 +1,13 @@
+fastapi==0.116.1
+uvicorn[standard]==0.35.0
+pydantic==2.11.7
+numpy==2.2.6
+pytest==8.4.2
+xgboost==2.1.1
+pandas==2.2.2
+scipy==1.14.1
+shapely==2.0.6
+scikit-learn==1.5.2
+matplotlib==3.9.2
+minio==7.2.9
+psycopg2-binary==2.9.9
