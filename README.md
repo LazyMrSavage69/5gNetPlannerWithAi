@@ -6,9 +6,9 @@
 ![Docker](https://img.shields.io/badge/Docker-Compose-2496ED)
 ![PostGIS](https://img.shields.io/badge/PostgreSQL-15%20%2B%20PostGIS-336791)
 
-An end-to-end 5G/6G network planning platform for experimenting with radio coverage, gNodeB placement, AI-assisted optimization, and optional digital-twin validation.
+An end-to-end 5G/6G network planning platform for radio coverage analysis, gNodeB placement, AI-assisted optimization, and optional digital-twin validation.
 
-The stack combines:
+The platform includes:
 
 - a **React + Vite + Cesium** frontend for 3D geospatial planning,
 - a **FastAPI backend** for auth, projects, simulations, datasets, and orchestration,
@@ -18,30 +18,12 @@ The stack combines:
 
 ## Highlights
 
-- Create planning projects from a geographic bounding box.
+- Create planning projects from geospatial bounding boxes.
 - Add and manage gNodeB candidates with radio parameters.
 - Generate RF heatmaps for **RSRP**, **RSRQ**, and **SINR**.
 - Compare baseline, optimized, and high-density deployment scenarios.
 - Train optional hybrid ML residual models from measurement data.
-- Run a digital twin loop with graceful fallback when external services are unavailable.
-
-## Architecture
-
-```mermaid
-flowchart LR
-   UI[Frontend\nReact + Vite + Cesium] --> API[Backend\nFastAPI]
-   API --> WORKER[Celery Worker]
-   API --> RF[AI Engine\nFastAPI]
-   WORKER --> RF
-   API --> PG[(PostgreSQL + PostGIS)]
-   WORKER --> PG
-   API --> RD[(Redis)]
-   WORKER --> RD
-   API --> MI[(MinIO)]
-   RF --> MI
-   API -. optional .-> F5[Free5GC]
-   API -. optional .-> UE[UERANSIM]
-```
+- Run a digital-twin workflow with graceful fallback when external services are unavailable.
 
 ## Repository layout
 
@@ -68,7 +50,7 @@ docker-compose.yml  Local multi-service runtime
 docker compose up --build
 ```
 
-Open the services below when the containers are ready:
+Once the stack is ready, access the following services:
 
 - Frontend: `http://localhost:3000`
 - Backend API: `http://localhost:8000`
@@ -82,7 +64,7 @@ Open the services below when the containers are ready:
 docker compose --profile free5gc up --build
 ```
 
-That starts the Free5GC and UERANSIM containers on the internal `5g-core-net` network.
+This starts the Free5GC and UERANSIM containers on the internal `5g-core-net` network.
 
 ## Environment variables
 
@@ -103,11 +85,11 @@ Useful values to configure:
 - `VITE_API_BASE_URL`
 - `VITE_CESIUM_ION_TOKEN`
 
-For local development, the backend example uses `localhost` services, while the Docker stack points services at the Compose network names.
+When running locally, the backend example targets `localhost` services, while the Docker stack uses Compose network names.
 
 ## Local development
 
-If you prefer to run services without Docker, install dependencies in each folder and start them separately.
+To run the services without Docker, install dependencies in each folder and start them separately.
 
 ### Backend
 
@@ -138,7 +120,7 @@ npm run dev
 - Backend tests: `backend/tests/`
 - AI engine tests: `ai-engine/tests/`
 
-Typical commands:
+Representative commands:
 
 ```bash
 cd backend
@@ -176,15 +158,15 @@ The AI engine provides RF-specific endpoints for:
 - environment configuration,
 - hybrid model status and reload.
 
-## Notes
+## Operational notes
 
-- The platform prefers the AI engine for heavy RF work but includes fallbacks so the core app still works if it is unavailable.
+- The platform prefers the AI engine for heavy RF workloads, while fallback paths keep the core application available if the engine is unavailable.
 - A default development user is seeded on startup: `test@test.com` / `test1234`.
-- Hybrid ML training is optional; physics-based simulation works on its own.
+- Hybrid ML training is optional; physics-based simulation operates independently.
 
 ## Documentation
 
-Additional project docs live in:
+Additional documentation is available in:
 
 - `PROJECT_DOCUMENTATION.md`
 - `SYSTEM_ARCHITECTURE.md`
@@ -193,5 +175,5 @@ Additional project docs live in:
 
 ## License
 
-No license file is currently included. Add one before publishing publicly if needed.
+A license file is not currently included. Add one before publishing publicly if needed.
 
